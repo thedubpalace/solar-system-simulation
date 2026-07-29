@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Solar System Simulation</title>
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Three.js + addons via import map (ES modules, CDN) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- WebGL canvas mount -->
+  <div id="scene-container"></div>
+
+  <!-- Label layer (CSS2D-free lightweight DOM labels) -->
+  <div id="label-layer"></div>
+
+  <!-- Loading splash -->
+  <div id="loader"><div class="loader-ring"></div><p>Initializing Solar System…</p></div>
+
+  <!-- ===== Control Panel ===== -->
+  <aside id="panel" class="panel">
+    <header class="panel-head">
+      <h1>Solar System</h1>
+      <button id="panel-toggle" title="Collapse panel" aria-label="Collapse panel">–</button>
+    </header>
+
+    <div class="panel-body">
+      <!-- Camera target -->
+      <section class="ctrl-group">
+        <label class="ctrl-label" for="target-select">Camera Target</label>
+        <select id="target-select">
+          <option value="free">Free View (Overview)</option>
+          <option value="sun">Sun</option>
+          <option value="mercury">Mercury</option>
+          <option value="venus">Venus</option>
+          <option value="earth">Earth</option>
+          <option value="mars">Mars</option>
+          <option value="jupiter">Jupiter</option>
+          <option value="saturn">Saturn</option>
+          <option value="uranus">Uranus</option>
+          <option value="neptune">Neptune</option>
+        </select>
+        <button id="reset-view" class="btn btn-primary">⟲ Reset to Overview</button>
+        <p class="hint">Tip: click any planet in the scene to focus it.</p>
+      </section>
+
+      <!-- Simulation -->
+      <section class="ctrl-group">
+        <label class="ctrl-label">Simulation</label>
+        <div class="row">
+          <button id="play-pause" class="btn">❚❚ Pause</button>
+          <span id="speed-value" class="badge">1.0×</span>
+        </div>
+        <input id="speed" type="range" min="0" max="10" step="0.02" value="4" />
+        <div class="range-legend">
+          <span>paused</span><span>1 day/s</span><span>1 month/s</span><span>2 yr/s</span>
+        </div>
+        <p class="hint">
+          Periods are real: Earth spins once per orbit-day and orbits in 365.
+          The first 40% of the slider covers hour-to-day rates for fine control;
+          the rest ramps through months to a 2-year-per-second max.
+        </p>
+        <div class="chip-row" id="speed-presets">
+          <button class="chip" data-speed="0.0417">1 h/s</button>
+          <button class="chip" data-speed="0.25">6 h/s</button>
+          <button class="chip" data-speed="1">1 d/s</button>
+          <button class="chip" data-speed="7">1 wk/s</button>
+          <button class="chip" data-speed="30.44">1 mo/s</button>
+          <button class="chip" data-speed="365.256">1 yr/s</button>
+          <button class="chip" data-speed="730.512">2 yr/s</button>
+        </div>
+      </section>
+
+      <!-- Scale -->
+      <section class="ctrl-group">
+        <label class="ctrl-label">Scale</label>
+        <label class="switch"><input type="checkbox" id="toggle-realscale" /><span></span>True Scale</label>
+        <p class="hint">
+          Sizes and distances above are exaggerated for visibility — the real
+          Sun-to-Earth ratio would make every planet an invisible speck.
+          True Scale switches to real relative proportions: planets shrink to
+          near-invisible dots and orbits spread out by 10-350x, which is the
+          actual, humbling scale of the solar system.
+        </p>
+      </section>
+
+      <!-- Toggles -->
+      <section class="ctrl-group">
+        <label class="ctrl-label">Display</label>
+        <label class="switch"><input type="checkbox" id="toggle-orbits" checked /><span></span>Orbit Lines</label>
+        <label class="switch"><input type="checkbox" id="toggle-labels" checked /><span></span>Labels</label>
+        <label class="switch"><input type="checkbox" id="toggle-clouds" checked /><span></span>Clouds</label>
+        <label class="switch"><input type="checkbox" id="toggle-stars" checked /><span></span>Starfield</label>
+        <label class="switch"><input type="checkbox" id="toggle-bloom" checked /><span></span>Bloom Glow</label>
+      </section>
+    </div>
+  </aside>
+
+  <!-- ===== Info Card ===== -->
+  <section id="info-card" class="info-card hidden">
+    <div class="info-head">
+      <span id="info-swatch" class="swatch"></span>
+      <h2 id="info-name">Earth</h2>
+      <button id="info-close" aria-label="Close info">×</button>
+    </div>
+    <dl class="info-grid">
+      <div><dt>Diameter</dt><dd id="info-diameter">—</dd></div>
+      <div><dt>Distance from Sun</dt><dd id="info-distance">—</dd></div>
+      <div><dt>Orbital Period</dt><dd id="info-period">—</dd></div>
+      <div><dt>Day Length</dt><dd id="info-day">—</dd></div>
+    </dl>
+    <p id="info-fact" class="fact">—</p>
+  </section>
+
+  <!-- FPS / status -->
+  <div id="stats" class="stats">
+    <span>FPS <b id="fps">60</b></span>
+    <span class="sep">·</span>
+    <span title="Elapsed simulation time">Elapsed <b id="sim-clock">Year 1, Day 0</b></span>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
