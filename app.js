@@ -5,7 +5,10 @@
  *
  * Architecture
  *   CONFIG / PLANET_DATA .... tunable constants & celestial body definitions
- *   textures.js-esque ....... procedural canvas textures (no external assets)
+ *   textures ................ procedural canvas placeholders, upgraded to the
+ *                             photographic maps in ./textures once loaded
+ *   buildBodyMaterial() ..... single-key-light planet/moon/ring shaders
+ *   CinematicShader ......... lens flare, grade, vignette, grain (post)
  *   buildScene() ............ scene graph construction
  *   CameraDirector .......... smooth focus transitions + moving-target follow
  *   UI ...................... panel bindings, info card, DOM labels
@@ -23,6 +26,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /* ========================================================================== */
 /*  CONFIG                                                                    */
@@ -77,6 +81,7 @@ const PLANET_DATA = [
     diameterKm: 4879, distanceKm: 57.9e6,
     orbitDays: 87.969, rotationHours: 1407.6, tilt: 0.03, roughness: 0.95,
     texture: { type: 'rocky', base: '#9c8e83', dark: '#5c5148', light: '#c4b7ab', craters: 90 },
+    photo: '2k_mercury.jpg', bump: 1.0, lunar: 0.65,
     info: {
       diameter: '4,879 km', distance: '57.9 M km',
       period: '88 Earth days', day: '58.6 Earth days',
@@ -91,6 +96,8 @@ const PLANET_DATA = [
     // cancel out and spin Venus the wrong way.
     orbitDays: 224.701, rotationHours: 5832.5, tilt: 177.4, roughness: 0.9,
     texture: { type: 'clouds', base: '#e4c27a', dark: '#b08c4a', light: '#f7e3b4', bands: 14 },
+    photo: '2k_venus_atmosphere.jpg',
+    halo: { color: 0xffe2a8, twilight: 0xff9a3c, strength: 0.9, scale: 1.03 },
     info: {
       diameter: '12,104 km', distance: '108.2 M km',
       period: '225 Earth days', day: '243 Earth days (retrograde)',
@@ -104,7 +111,7 @@ const PLANET_DATA = [
     texture: { type: 'earth' },
     atmosphere: { color: 0x5aa9ff, opacity: 0.22 },
     moons: [{
-      name: 'Moon', radius: 0.85, distance: 6.2, orbitDays: 27.322, color: 0xb9b4ad, map: 'moon_1024.jpg',
+      name: 'Moon', radius: 0.85, distance: 6.2, orbitDays: 27.322, color: 0xb9b4ad, map: '2k_moon.jpg',
       diameterKm: 3474, distanceKm: 384400,
     }],
     info: {
@@ -118,6 +125,9 @@ const PLANET_DATA = [
     diameterKm: 6779, distanceKm: 227.9e6,
     orbitDays: 686.980, rotationHours: 24.6229, tilt: 25.19, roughness: 0.92,
     texture: { type: 'rocky', base: '#c1440e', dark: '#7a2a08', light: '#e87846', craters: 55 },
+    photo: '2k_mars.jpg', bump: 0.7, lunar: 0.3,
+    // Martian sunsets are blue: fine dust forward-scatters blue light.
+    halo: { color: 0xe8a27a, twilight: 0x5c8cff, strength: 0.45, scale: 1.02 },
     moons: [
       { name: 'Phobos', radius: 0.32, distance: 4.0, orbitDays: 0.3189, color: 0x8d7f74, diameterKm: 22.2, distanceKm: 9376 },
       { name: 'Deimos', radius: 0.24, distance: 5.6, orbitDays: 1.2624, color: 0x9a8d82, diameterKm: 12.4, distanceKm: 23463 },
@@ -133,6 +143,8 @@ const PLANET_DATA = [
     diameterKm: 139820, distanceKm: 778.5e6,
     orbitDays: 4332.589, rotationHours: 9.925, tilt: 3.13, roughness: 0.85,
     texture: { type: 'gas', base: '#d8a86b', dark: '#9c6b3d', light: '#f0d9b5', bands: 22, spot: true },
+    photo: '2k_jupiter.jpg',
+    halo: { color: 0xf3dcb8, twilight: 0xff8a4a, strength: 0.35, scale: 1.015 },
     info: {
       diameter: '139,820 km', distance: '778.5 M km',
       period: '11.9 Earth years', day: '9h 56m',
@@ -144,7 +156,11 @@ const PLANET_DATA = [
     diameterKm: 116460, distanceKm: 1433.5e6,
     orbitDays: 10759.22, rotationHours: 10.656, tilt: 26.73, roughness: 0.85,
     texture: { type: 'gas', base: '#e3c98f', dark: '#b89a5e', light: '#f7ecd0', bands: 18 },
-    rings: { inner: 1.35, outer: 2.5, color: 0xd9c9a3, opacity: 0.85 },
+    photo: '2k_saturn.jpg',
+    halo: { color: 0xf5e6c4, twilight: 0xff9a50, strength: 0.32, scale: 1.015 },
+    // The photographic strip runs from the C ring (1.24 R) to the F ring
+    // edge (~2.27 R), so the mesh spans exactly that.
+    rings: { inner: 1.24, outer: 2.27, color: 0xd9c9a3, opacity: 0.95, photo: '2k_saturn_ring_alpha.png' },
     info: {
       diameter: '116,460 km', distance: '1.43 B km',
       period: '29.5 Earth years', day: '10h 39m',
@@ -157,6 +173,8 @@ const PLANET_DATA = [
     // As with Venus, the >90 degree tilt already makes this retrograde.
     orbitDays: 30688.5, rotationHours: 17.24, tilt: 97.77, roughness: 0.7,
     texture: { type: 'gas', base: '#8fd3de', dark: '#5fa8b8', light: '#c8f0f5', bands: 8 },
+    photo: '2k_uranus.jpg',
+    halo: { color: 0xa8ecf5, twilight: 0x7fd0ff, strength: 0.55, scale: 1.02 },
     rings: { inner: 1.5, outer: 1.95, color: 0x9fd8e4, opacity: 0.32 },
     info: {
       diameter: '50,724 km', distance: '2.87 B km',
@@ -169,6 +187,8 @@ const PLANET_DATA = [
     diameterKm: 49244, distanceKm: 4495.1e6,
     orbitDays: 60195, rotationHours: 16.11, tilt: 28.32, roughness: 0.7,
     texture: { type: 'gas', base: '#3f63d6', dark: '#22357f', light: '#7d99ee', bands: 10, spot: true },
+    photo: '2k_neptune.jpg',
+    halo: { color: 0x6f95ff, twilight: 0x8fb4ff, strength: 0.6, scale: 1.02 },
     info: {
       diameter: '49,244 km', distance: '4.50 B km',
       period: '164.8 Earth years', day: '16h 6m',
@@ -574,7 +594,9 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 // Cap DPR at 2 — beyond that the fill cost outruns the visual gain.
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+// A touch hotter than neutral: with no fill light, the lit hemispheres carry
+// the whole frame, and ACES' shoulder keeps the Sun from clipping flat.
+renderer.toneMappingExposure = 1.15;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
 
@@ -602,40 +624,23 @@ controls.maxDistance = 1400;
 /*  LIGHTING                                                                  */
 /* ========================================================================== */
 
-// The Sun is the single physical light source; everything else is fill.
+// Every body in the scene is drawn with a hand-written shader that takes the
+// Sun's position directly (see buildBodyMaterial), so there are no three.js
+// lights at all. That is what makes the lighting "cinematic" rather than
+// merely correct: one hard key light, no fill washing out the shadows, and
+// the night sides fall to near-black so the terminator reads as a crisp,
+// curved edge. The only light on the dark side is a faint cold "space
+// bounce" built into each shader, just enough to keep a silhouette.
 //
-// Intensity is tuned against the scene's DESIGN distance units, not guessed:
-// three's point light falls off as intensity / d^decay, and a Lambert
-// surface then divides by PI. With decay 1.0 the value below puts Earth
-// (d=70) at roughly full exposure, which matches the hand-written Earth
-// shader's own sun term. Real inverse-square (decay 2.0) would leave
-// Neptune 66x darker than Mercury and effectively invisible, so the falloff
-// is softened rather than removed.
-//
-// True Scale breaks this tuning outright: real orbital distances run up to
-// ~97,000 units, at which 240/d practically vanishes — every MeshStandard-
-// Material body (all the non-Earth planets, every moon) would render as a
-// black silhouette. The Sun's own shader and Earth's custom shader don't use
-// this light at all (they compute lighting from direction only, no falloff),
-// so they're unaffected either way; applyScaleMode() switches this light to
-// flat, distance-independent intensity in real mode to match that same
-// distance-independent language everywhere else in the scene.
-const SUN_LIGHT_DESIGN = { intensity: 240, decay: 1.0 };
-const SUN_LIGHT_REAL = { intensity: 3.6, decay: 0 };   // ~= 240/70^1.0, Earth's old exposure
-const sunLight = new THREE.PointLight(0xfff2d6, SUN_LIGHT_DESIGN.intensity, 0, SUN_LIGHT_DESIGN.decay);
-sunLight.position.set(0, 0, 0);
-scene.add(sunLight);
-
-// Ambient is deliberately very low. A strong fill washes out the terminator —
-// the day/night edge only reads as a hard, curved line if the night side is
-// genuinely near-black. Raised slightly from zero so unlit limbs keep a
-// silhouette against the starfield instead of disappearing.
-scene.add(new THREE.AmbientLight(0x223050, 0.10));
-
-// Faint rim light from "galactic core" direction to separate planets from space.
-const rimLight = new THREE.DirectionalLight(0x4466aa, 0.12);
-rimLight.position.set(-1, 0.4, -1);
-scene.add(rimLight);
+// Intensity is distance-independent (as Earth's shader always was), with a
+// gentle per-planet falloff from DESIGN distance rather than live distance:
+// real inverse-square would leave Neptune 66x darker than Mercury, and live
+// distance would black out every planet the moment True Scale is enabled.
+const SUN_COLOR = new THREE.Color(0xfff1dc);
+/** Exposure for a body orbiting at the given design distance. */
+function sunGainAt(designDistance) {
+  return Math.pow(70 / designDistance, 0.3);
+}
 
 /* ========================================================================== */
 /*  STARFIELD                                                                 */
@@ -711,30 +716,41 @@ function buildStarfield() {
 const starfield = buildStarfield();
 scene.add(starfield);
 
-// Distant nebula haze — a couple of huge additive sprites for depth.
-function buildNebula() {
-  const group = new THREE.Group();
-  const palette = [
-    { color: 'rgba(70,110,220,0.5)', pos: [-1200, 300, -900], scale: 1900 },
-    { color: 'rgba(180,60,190,0.35)', pos: [1100, -420, -1200], scale: 1600 },
-    { color: 'rgba(40,170,190,0.3)', pos: [400, 700, 1400], scale: 1400 },
-  ];
-  for (const p of palette) {
-    const tex = new THREE.CanvasTexture(glowSprite([
-      [0, p.color], [0.45, p.color.replace(/[\d.]+\)$/, '0.10)')], [1, 'rgba(0,0,0,0)'],
-    ]));
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, opacity: 0.5,
-    }));
-    sprite.position.set(...p.pos);
-    sprite.scale.setScalar(p.scale);
-    group.add(sprite);
-  }
-  return group;
+/**
+ * Milky Way backdrop: a photographic all-sky panorama on an inside-out sphere.
+ *
+ * Kept dim on purpose — it is there to give the black a sense of depth, not
+ * to compete with the planets. Drawn first and without depth so the point
+ * starfield and everything else simply paints over it.
+ */
+function buildMilkyWay() {
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.7, 1.7, 1.85),   // the photo is mostly near-black   // the photo is already dark; keep it near unity
+    side: THREE.BackSide, depthWrite: false, depthTest: false,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(2400, 64, 32), mat);
+  sky.renderOrder = -10;
+  // Oriented for composition rather than astronomy: the -27 degree tilt puts
+  // the galactic band through the sky the overview camera looks down into
+  // (the plane holding the X axis and the camera's line of sight), and the
+  // roll about Z turns it into a diagonal across the frame.
+  sky.rotation.set(THREE.MathUtils.degToRad(-27.3), 0, THREE.MathUtils.degToRad(35));
+  // Hidden until the panorama arrives: a flat grey sphere is worse than none.
+  sky.visible = false;
+  const backdrop = { sky, loaded: false, wanted: true };
+  backdrop.sync = () => { sky.visible = backdrop.loaded && backdrop.wanted; };
+  new THREE.TextureLoader().load('textures/8k_stars_milky_way.jpg', (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    mat.map = tex;
+    mat.needsUpdate = true;
+    backdrop.loaded = true;
+    backdrop.sync();
+  });
+  return backdrop;
 }
-const nebula = buildNebula();
-scene.add(nebula);
+const milkyWay = buildMilkyWay();
+scene.add(milkyWay.sky);
 
 /* ========================================================================== */
 /*  SUN                                                                       */
@@ -1520,18 +1536,20 @@ function buildCloudMaterial(cloudCanvas) {
  * Unlike a plain fresnel rim, the colour tracks the sun angle: blue where the
  * air is lit, orange at the limb near the terminator, nothing on the far side.
  */
-function buildAtmosphereMaterial(colorHex) {
+function buildAtmosphereMaterial(colorHex, { twilight = 0xff5e1f, strength = 1 } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor:    { value: new THREE.Color(colorHex) },
-      uTwilight: { value: new THREE.Color(0xff5e1f) },
+      uTwilight: { value: new THREE.Color(twilight) },
       uSunPos:   { value: new THREE.Vector3(0, 0, 0) },
+      uStrength: { value: strength },
     },
     vertexShader: WORLD_SPACE_VERT,
     fragmentShader: /* glsl */`
       uniform vec3 uColor;
       uniform vec3 uTwilight;
       uniform vec3 uSunPos;
+      uniform float uStrength;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
 
@@ -1558,7 +1576,7 @@ function buildAtmosphereMaterial(colorHex) {
         // brighter turns the night side into a flat blue wash.
         col += vec3(0.05, 0.09, 0.19) * (1.0 - dayLit);
 
-        float alpha = rim * (dayLit * 0.50 + twilight * 0.42 + 0.14);
+        float alpha = rim * (dayLit * 0.50 + twilight * 0.42 + 0.14) * uStrength;
 
         gl_FragColor = vec4(col, alpha);
 
@@ -1568,6 +1586,260 @@ function buildAtmosphereMaterial(colorHex) {
     transparent: true,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
+    depthWrite: false,
+  });
+}
+
+/* -------------------------------------------------------------------------
+ * Photographic textures
+ *
+ * Planet maps are Solar System Scope's (CC BY 4.0, derived from NASA
+ * mission imagery), self-hosted in ./textures so they share the app's origin
+ * and cache policy. Loaded as an upgrade over the procedural placeholders,
+ * exactly like Earth's: the scene is usable at once, and a missing file
+ * degrades to the procedural look rather than a black sphere.
+ * ---------------------------------------------------------------------- */
+const TEXTURE_BASE = 'textures/';
+const photoLoader = new THREE.TextureLoader();
+
+function loadPhoto(file, onLoad, { color = true } = {}) {
+  photoLoader.load(
+    TEXTURE_BASE + file,
+    (tex) => {
+      tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      onLoad(tex);
+    },
+    undefined,
+    () => console.warn(`[solar] texture unavailable, keeping placeholder: ${file}`)
+  );
+}
+
+/** Swap a uniform's texture, freeing the placeholder it replaces. */
+function swapUniformTexture(material, name, tex) {
+  const old = material.uniforms[name].value;
+  material.uniforms[name].value = tex;
+  if (old && old !== tex && old.dispose) old.dispose();
+}
+
+/* -------------------------------------------------------------------------
+ * Body shading (every planet but Earth, and every moon)
+ *
+ * One key light, and nothing else, is what gives the scene its cinematic
+ * look — so rather than three's lights plus a standard material (which mixes
+ * in ambient and point-light falloff we do not want), each body computes its
+ * lighting from the Sun's position directly:
+ *
+ *   - Lambert blended with Lommel-Seeliger for airless rock. Pure Lambert
+ *     makes the Moon and Mercury look like plaster balls; regolith scatters
+ *     light back toward the source and keeps the disc bright almost to the
+ *     limb, with a sharp terminator.
+ *   - Relief from the photograph's own luminance (screen-space derivatives),
+ *     so craters and canyons catch the low sun near the terminator.
+ *   - Limb darkening and a lit atmospheric rim on the gas giants.
+ *   - Ring shadows cast onto the planet, computed analytically: from each
+ *     fragment, cast a ray to the Sun, intersect the ring plane, and sample
+ *     the ring's own opacity at that radius.
+ *   - A faint cold rim on the night side ("space bounce") so the dark
+ *     hemisphere keeps a silhouette instead of vanishing into the sky.
+ * ---------------------------------------------------------------------- */
+function buildBodyMaterial({ map, bump = 0, lunar = 0, gain = 1, gas = false, rimColor = 0xffffff, rimStrength = 0 }) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap:          { value: map },
+      uSunPos:       { value: new THREE.Vector3(0, 0, 0) },
+      uSunColor:     { value: SUN_COLOR },
+      uGain:         { value: gain },
+      uBump:         { value: bump },
+      uLunar:        { value: lunar },
+      uGas:          { value: gas ? 1 : 0 },
+      uRimColor:     { value: new THREE.Color(rimColor) },
+      uRimStrength:  { value: rimStrength },
+      uCenter:       { value: new THREE.Vector3() },
+      uRadius:       { value: 1 },
+      // Ring shadow (Saturn, Uranus). uRingMap stays null on ringless bodies.
+      uRingMap:      { value: null },
+      uRingNormal:   { value: new THREE.Vector3(0, 1, 0) },
+      uRingInner:    { value: 0 },
+      uRingOuter:    { value: 0 },
+      uRingOpacity:  { value: 0 },
+    },
+    // dFdx/dFdy for the relief term (core in WebGL2; an extension in WebGL1).
+    extensions: { derivatives: true },
+    vertexShader: WORLD_SPACE_VERT,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uMap;
+      uniform vec3 uSunPos;
+      uniform vec3 uSunColor;
+      uniform float uGain;
+      uniform float uBump;
+      uniform float uLunar;
+      uniform float uGas;
+      uniform vec3 uRimColor;
+      uniform float uRimStrength;
+      uniform vec3 uCenter;
+      uniform float uRadius;
+      uniform sampler2D uRingMap;
+      uniform vec3 uRingNormal;
+      uniform float uRingInner;
+      uniform float uRingOuter;
+      uniform float uRingOpacity;
+
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec3 albedo = texture2D(uMap, vUv).rgb;
+        vec3 Ng = normalize(vWorldNormal);
+        vec3 N = Ng;
+
+        // Relief from the albedo itself (Mikkelsen's surface-gradient bump).
+        // Height is in units of the planet's radius so it reads the same in
+        // both scale modes.
+        if (uBump > 0.0) {
+          float h = dot(albedo, vec3(0.299, 0.587, 0.114));
+          vec3 dpdx = dFdx(vWorldPos);
+          vec3 dpdy = dFdy(vWorldPos);
+          float scale = uBump * uRadius * 0.012;
+          float dhx = dFdx(h) * scale;
+          float dhy = dFdy(h) * scale;
+          vec3 r1 = cross(dpdy, Ng);
+          vec3 r2 = cross(Ng, dpdx);
+          float det = dot(dpdx, r1);
+          vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+          N = normalize(abs(det) * Ng - grad);
+        }
+
+        vec3 L = normalize(uSunPos - vWorldPos);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float ndl = dot(N, L);
+        float ndlGeo = dot(Ng, L);
+        float ndv = max(dot(Ng, V), 0.0);
+
+        // Diffuse. Lommel-Seeliger (mu0 / (mu0 + mu)) is normalised so a
+        // face-on fragment matches Lambert, then blended in for rocky bodies.
+        float lambert = max(ndl, 0.0);
+        float ls = 2.0 * lambert / (lambert + ndv + 1e-3);
+        // Capped: right at the limb ls tends toward 2, which reads as a halo.
+        float diffuse = mix(lambert, min(ls, 1.5) * 0.9, uLunar);
+
+        // Penumbral terminator: the Sun is a disc, not a point, so the shadow
+        // edge has a few degrees of softness — tighter on airless bodies.
+        float soft = mix(0.035, 0.015, uLunar);
+        diffuse *= smoothstep(-soft, soft, ndlGeo);
+
+        // Gas giants: no hard surface, so the limb darkens as the line of
+        // sight grazes through ever more haze.
+        float limb = mix(1.0, 0.55 + 0.45 * pow(ndv, 0.45), uGas);
+
+        // Ring shadow.
+        float ringShadow = 0.0;
+        if (uRingOpacity > 0.0) {
+          float denom = dot(L, uRingNormal);
+          if (abs(denom) > 1e-4) {
+            float t = dot(uCenter - vWorldPos, uRingNormal) / denom;
+            if (t > 0.0) {
+              float r = length(vWorldPos + L * t - uCenter) / uRadius;
+              float u = (r - uRingInner) / (uRingOuter - uRingInner);
+              if (u > 0.0 && u < 1.0) {
+                ringShadow = texture2D(uRingMap, vec2(u, 0.5)).a * uRingOpacity;
+              }
+            }
+          }
+        }
+
+        vec3 col = albedo * uSunColor * diffuse * limb * uGain * (1.0 - ringShadow * 0.85);
+
+        // Lit atmospheric rim: haze at the limb scatters sunlight toward us.
+        float rim = pow(1.0 - ndv, 3.0);
+        col += uRimColor * rim * smoothstep(-0.15, 0.45, ndlGeo) * uRimStrength * uGain;
+
+        // Space bounce: a whisper of cold light on the night limb.
+        col += vec3(0.010, 0.016, 0.030) * pow(1.0 - ndv, 2.0) * (1.0 - smoothstep(-0.2, 0.1, ndlGeo));
+
+        gl_FragColor = vec4(col, 1.0);
+
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
+ * Lit ring material.
+ *
+ * Rings are a slab of ice particles, so they behave nothing like a surface:
+ *   - the lit face back-scatters (bright when the Sun is behind the camera);
+ *   - the unlit face glows only by light diffusing THROUGH the thin parts,
+ *     so dense rings go dark and gaps shine when backlit;
+ *   - the planet casts a shadow across them, found with a ray-sphere test
+ *     from each ring fragment toward the Sun.
+ */
+function buildRingMaterial(map, opacity, gain) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap:      { value: map },
+      uOpacity:  { value: opacity },
+      uGain:     { value: gain },
+      uSunPos:   { value: new THREE.Vector3(0, 0, 0) },
+      uSunColor: { value: SUN_COLOR },
+      uCenter:   { value: new THREE.Vector3() },
+      uRadius:   { value: 1 },
+      uTint:     { value: new THREE.Color(1, 1, 1) },
+    },
+    vertexShader: WORLD_SPACE_VERT,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      uniform float uGain;
+      uniform vec3 uSunPos;
+      uniform vec3 uSunColor;
+      uniform vec3 uCenter;
+      uniform float uRadius;
+      uniform vec3 uTint;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec4 tex = texture2D(uMap, vec2(vUv.x, 0.5));
+        float a = tex.a * uOpacity;
+        if (a < 0.004) discard;
+
+        vec3 Nr = normalize(vWorldNormal);
+        vec3 L = normalize(uSunPos - vWorldPos);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float sl = dot(Nr, L);
+        float sv = dot(Nr, V);
+
+        // Planet shadow: does the ray toward the Sun pass through the globe?
+        vec3 oc = vWorldPos - uCenter;
+        float b = dot(oc, L);
+        float perp = sqrt(max(dot(oc, oc) - b * b, 0.0));
+        float shadow = b < 0.0 ? 1.0 - smoothstep(uRadius * 0.97, uRadius * 1.03, perp) : 0.0;
+
+        // Same side as the Sun: reflected light. Opposite side: transmitted,
+        // strongest where the ring is thin.
+        float sameSide = step(0.0, sl * sv);
+        float lit = mix((1.0 - a) * 1.4 + 0.08, 1.0, sameSide);
+        // A slab lit at a grazing angle is still bright; it does not fall off
+        // like a cosine surface would.
+        lit *= 0.35 + 0.65 * sqrt(abs(sl));
+
+        // Phase: particles back-scatter, so the ring brightens as the
+        // Sun-object-camera angle closes (the "opposition surge").
+        float phase = 0.85 + 0.35 * pow(max(dot(L, V), 0.0), 4.0);
+
+        vec3 col = tex.rgb * uTint * uSunColor * lit * phase * uGain * 3.4 * (1.0 - shadow * 0.96);
+        gl_FragColor = vec4(col, a);
+
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
 }
@@ -1638,17 +1910,28 @@ function buildPlanet(data) {
 
   const isEarth = data.id === 'earth';
   const earthMaps = isEarth ? earthTextureSet() : null;
+  const designDistance = data.distance * CONFIG.distanceScale;
+  const gain = sunGainAt(designDistance);
 
   const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(1, isEarth ? 96 : 48, isEarth ? 96 : 48),
+    // Denser than before: the photographs carry enough detail that a
+    // 48-segment silhouette visibly faceted on the larger planets.
+    new THREE.SphereGeometry(1, isEarth ? 96 : 80, isEarth ? 96 : 64),
     isEarth
       ? buildEarthMaterial(earthMaps)
-      : new THREE.MeshStandardMaterial({
+      : buildBodyMaterial({
           map: bodyTexture(data.texture),
-          roughness: data.roughness ?? 0.85,
-          metalness: 0.05,
+          bump: data.bump ?? 0,
+          lunar: data.lunar ?? 0,
+          gas: data.texture.type === 'gas',
+          gain,
+          rimColor: data.halo?.color ?? 0xffffff,
+          rimStrength: (data.halo?.strength ?? 0) * 0.35,
         })
   );
+  if (!isEarth && data.photo) {
+    loadPhoto(data.photo, (tex) => swapUniformTexture(mesh.material, 'uMap', tex));
+  }
   mesh.name = data.name;
   mesh.userData.bodyId = data.id;
   tiltGroup.add(mesh);
@@ -1681,9 +1964,22 @@ function buildPlanet(data) {
     tiltGroup.add(atmo);
   }
 
+  // Thinner haze halos for the other atmosphered planets. Same shader as
+  // Earth's, at lower strength, each with its own twilight colour.
+  if (data.halo) {
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(data.halo.scale, 48, 48),
+      buildAtmosphereMaterial(data.halo.color, {
+        twilight: data.halo.twilight, strength: data.halo.strength,
+      })
+    );
+    tiltGroup.add(halo);
+  }
+
   // Ring system (Saturn, Uranus). Radii are already expressed relative to the
   // unit sphere (e.g. Saturn's 1.35-2.5), so no data.radius multiply here —
   // tiltGroup's scale applies it along with everything else.
+  let ringMesh = null;
   if (data.rings) {
     const inner = data.rings.inner;
     const outer = data.rings.outer;
@@ -1699,13 +1995,30 @@ function buildPlanet(data) {
       uv.setXY(i, t, 1);
     }
 
+    // Procedural ring first (opacity baked into its alpha), photograph after.
     const tex = toTexture(ringTexture(data.rings.color, data.rings.opacity), renderer);
-    const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-      map: tex, side: THREE.DoubleSide, transparent: true,
-      depthWrite: false, opacity: 1,
-    }));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    const ring = new THREE.Mesh(geo, buildRingMaterial(tex, 1, gain));
     ring.rotation.x = Math.PI / 2;   // lie in the planet's equatorial plane
     tiltGroup.add(ring);             // so the rings inherit the fixed axial tilt
+    ringMesh = ring;
+
+    // The planet samples the same texture to receive the rings' shadow.
+    const pu = mesh.material.uniforms;
+    pu.uRingMap.value = tex;
+    pu.uRingInner.value = inner;
+    pu.uRingOuter.value = outer;
+    pu.uRingOpacity.value = 1;
+
+    if (data.rings.photo) {
+      loadPhoto(data.rings.photo, (photo) => {
+        photo.wrapS = THREE.ClampToEdgeWrapping;
+        ring.material.uniforms.uOpacity.value = data.rings.opacity;
+        pu.uRingOpacity.value = data.rings.opacity;
+        pu.uRingMap.value = photo;
+        swapUniformTexture(ring.material, 'uMap', photo);
+      });
+    }
   }
 
   // Moons orbit the anchor, i.e. roughly in the ecliptic rather than the
@@ -1721,20 +2034,16 @@ function buildPlanet(data) {
       const mPivot = new THREE.Object3D();
       mPivot.rotation.y = Math.random() * Math.PI * 2;
       anchor.add(mPivot);
-      const mMat = new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.95 });
-      if (m.map) {
-        // Same progressive-enhancement path as Earth: flat colour first,
-        // photographic map when it lands.
-        new THREE.TextureLoader().load(EARTH_TEXTURE_BASE + m.map, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-          mMat.map = tex;
-          mMat.color.set(0xffffff);   // stop tinting the photograph
-          mMat.needsUpdate = true;
-        });
-      }
+      // Airless rock: strong Lommel-Seeliger and relief. Small moons get a
+      // procedural grey regolith; the Moon a photograph once it arrives.
+      const grey = '#' + new THREE.Color(m.color).getHexString();
+      const mMat = buildBodyMaterial({
+        map: bodyTexture({ type: 'rocky', base: grey, dark: '#4a4440', light: '#cfc8c0', craters: 70 }),
+        bump: 1.0, lunar: 0.7, gain,
+      });
+      if (m.map) loadPhoto(m.map, (tex) => swapUniformTexture(mMat, 'uMap', tex));
       const mMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(1, m.map ? 48 : 24, m.map ? 48 : 24),
+        new THREE.SphereGeometry(1, m.map ? 64 : 32, m.map ? 48 : 24),
         mMat
       );
       mMesh.scale.setScalar(m.radius);
@@ -1752,7 +2061,6 @@ function buildPlanet(data) {
   // Unit circle scaled to the design (visual) orbital radius; applyScaleMode
   // rescales it in place when True Scale is toggled.
   const orbit = buildOrbitLine();
-  const designDistance = data.distance * CONFIG.distanceScale;
   orbit.scale.set(designDistance, 1, designDistance);
   scene.add(orbit);
   orbitLines.push(orbit);
@@ -1761,7 +2069,7 @@ function buildPlanet(data) {
     id: data.id,
     name: data.name,
     data,
-    pivot, anchor, tiltGroup, mesh, clouds, moons, orbitLine: orbit,
+    pivot, anchor, tiltGroup, mesh, clouds, moons, ring: ringMesh, orbitLine: orbit,
     radius: data.radius,
     designRadius: data.radius,
     designDistance,
@@ -1949,12 +2257,6 @@ const CameraDirector = {
 function applyScaleMode(real) {
   state.realScale = real;
 
-  // See SUN_LIGHT_REAL above: real orbital distances make the standard
-  // decay-based point light vanish for every non-Earth, non-Sun body.
-  const lightCfg = real ? SUN_LIGHT_REAL : SUN_LIGHT_DESIGN;
-  sunLight.intensity = lightCfg.intensity;
-  sunLight.decay = lightCfg.decay;
-
   for (const body of bodies) {
     if (body.id === 'sun') continue;   // pegged — identical in both modes
 
@@ -2012,6 +2314,7 @@ const ui = {
   toggleClouds: document.getElementById('toggle-clouds'),
   toggleStars:  document.getElementById('toggle-stars'),
   toggleBloom:  document.getElementById('toggle-bloom'),
+  toggleCinematic: document.getElementById('toggle-cinematic'),
   toggleRealScale: document.getElementById('toggle-realscale'),
   infoCard:     document.getElementById('info-card'),
   infoName:     document.getElementById('info-name'),
@@ -2031,7 +2334,8 @@ const state = {
   speed: 1,        // simulated Earth days per real second
   elapsed: 0,      // simulated Earth days since start
   showLabels: true,
-  bloom: true,     // off routes around the composer entirely, for weak GPUs
+  bloom: true,     // with cinematic also off, the composer is skipped entirely
+  cinematic: true, // lens flare, grade, vignette, grain
   realScale: false, // true = real relative sizes/distances (see applyScaleMode)
 };
 
@@ -2184,9 +2488,14 @@ ui.toggleLabels.addEventListener('change', (e) => {
 });
 ui.toggleStars.addEventListener('change', (e) => {
   starfield.visible = e.target.checked;
+  milkyWay.wanted = e.target.checked;
+  milkyWay.sync();
 });
 ui.toggleBloom.addEventListener('change', (e) => {
   state.bloom = e.target.checked;
+});
+ui.toggleCinematic.addEventListener('change', (e) => {
+  state.cinematic = e.target.checked;
 });
 ui.toggleRealScale.addEventListener('change', (e) => {
   applyScaleMode(e.target.checked);
@@ -2276,13 +2585,182 @@ composer.addPass(new RenderPass(scene, camera));
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.75,   // strength
-  0.55,   // radius
+  0.9,    // strength
+  0.7,    // radius — wide, soft glare reads as lens scatter, not a halo
   1.05    // threshold — sits above the Sun's cooler lanes, so only the hot
           // cell cores and fissures bleed; planets stay crisp either way
 );
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+
+/*
+ * Cinematic lens pass. Runs AFTER OutputPass, i.e. on the tone-mapped,
+ * display-encoded image, because everything it does is a property of the
+ * camera and the grade rather than of the scene's light:
+ *
+ *   - lens flare: an anamorphic horizontal streak through the Sun plus a
+ *     chain of coloured ghosts mirrored through the frame centre, faded by
+ *     how much of the Sun is actually visible (see updateSunFlare);
+ *   - radial chromatic aberration, strongest at the frame edges;
+ *   - a split-tone grade (cool shadows, warm highlights) with a gentle
+ *     S-curve, the look audiences read as "film";
+ *   - vignette and fine animated grain, which also hides banding in the
+ *     deep blacks of the night sides.
+ */
+const CinematicShader = {
+  uniforms: {
+    tDiffuse:    { value: null },
+    uTime:       { value: 0 },
+    uAspect:     { value: 1 },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uSunUv:      { value: new THREE.Vector2(0.5, 0.5) },
+    uFlare:      { value: 0 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uAspect;
+    uniform vec2 uResolution;
+    uniform vec2 uSunUv;
+    uniform float uFlare;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    // One soft disc ghost, aspect-corrected so it stays round.
+    vec3 ghost(vec2 uv, vec2 c, float size, vec3 tint) {
+      vec2 d = uv - c; d.x *= uAspect;
+      float r = length(d);
+      float disc = smoothstep(size, size * 0.55, r);
+      float edge = smoothstep(size * 0.75, size, r) * disc;   // brighter rim
+      return tint * (disc * 0.55 + edge * 0.9);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec2 dc = uv - 0.5;
+
+      // Radial chromatic aberration.
+      float ca = 0.0035 * dot(dc, dc) * 4.0;
+      vec3 col;
+      col.r = texture2D(tDiffuse, uv - dc * ca).r;
+      col.g = texture2D(tDiffuse, uv).g;
+      col.b = texture2D(tDiffuse, uv + dc * ca).b;
+
+      // Lens flare.
+      if (uFlare > 0.002) {
+        vec2 p = uv - uSunUv; p.x *= uAspect;
+        // Anamorphic streak: very thin vertically, long horizontally.
+        float streak = exp(-abs(p.y) * 140.0) * exp(-abs(p.x) * 1.8);
+        float core = exp(-length(p) * 9.0);
+        vec3 flare = vec3(0.55, 0.72, 1.0) * streak * 0.55 + vec3(1.0, 0.85, 0.6) * core * 0.35;
+
+        // Ghosts lie on the line from the Sun through the frame centre.
+        vec2 axis = vec2(0.5) - uSunUv;
+        flare += ghost(uv, uSunUv + axis * 0.55, 0.030, vec3(0.30, 0.55, 0.45)) * 0.25;
+        flare += ghost(uv, uSunUv + axis * 1.25, 0.065, vec3(0.45, 0.30, 0.70)) * 0.16;
+        flare += ghost(uv, uSunUv + axis * 1.55, 0.018, vec3(0.90, 0.60, 0.30)) * 0.35;
+        flare += ghost(uv, uSunUv + axis * 2.10, 0.110, vec3(0.25, 0.45, 0.80)) * 0.09;
+
+        // Faint halo ring centred on the Sun.
+        float hr = length(p);
+        flare += vec3(0.8, 0.6, 1.0) * smoothstep(0.03, 0.0, abs(hr - 0.42)) * 0.022;
+
+        col += flare * uFlare;
+      }
+
+      // Split-tone grade: shadows lean teal, highlights lean warm.
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col += vec3(-0.010, 0.004, 0.018) * (1.0 - smoothstep(0.0, 0.35, l));
+      col *= mix(vec3(1.0), vec3(1.04, 1.0, 0.95), smoothstep(0.45, 1.0, l));
+      // Mild S-curve for contrast.
+      vec3 c = clamp(col, 0.0, 1.0);
+      col = mix(col, c * c * (3.0 - 2.0 * c), 0.18);
+
+      // Vignette.
+      vec2 vd = dc; vd.x *= mix(1.0, uAspect, 0.5);
+      float vig = smoothstep(0.95, 0.30, length(vd));
+      col *= mix(0.62, 1.0, vig);
+
+      // Film grain, weighted to the shadows where film shows it most.
+      float n = hash12(uv * uResolution + fract(uTime * 7.31) * 911.0) - 0.5;
+      col += n * 0.028 * (1.0 - l * 0.7);
+
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }`,
+};
+const cinematicPass = new ShaderPass(CinematicShader);
+composer.addPass(cinematicPass);
+
+/*
+ * Flare visibility. The flare is a lens effect, so it must disappear when
+ * anything blocks the Sun — otherwise it shines straight through a planet.
+ * Each body is tested as a sphere against the camera-to-Sun ray; partial
+ * cover is estimated from how far the ray passes inside the silhouette,
+ * relative to the Sun's own projected size at that depth.
+ */
+const _sunNdc = new THREE.Vector3();
+const _camToSun = new THREE.Vector3();
+const _bodyPos = new THREE.Vector3();
+let flareLevel = 0;
+
+function sunVisibility() {
+  _camToSun.copy(camera.position).negate();          // Sun is at the origin
+  const dSun = _camToSun.length();
+  if (dSun < SUN_RADIUS * 1.05) return 0;
+  _camToSun.divideScalar(dSun);
+
+  let vis = 1;
+  const test = (pos, r) => {
+    _bodyPos.copy(pos).sub(camera.position);
+    const t = _bodyPos.dot(_camToSun);
+    if (t <= 0 || t >= dSun) return;
+    const perp = Math.sqrt(Math.max(_bodyPos.lengthSq() - t * t, 0));
+    const sunR = SUN_RADIUS * (t / dSun);             // Sun's radius at depth t
+    const cover = 1 - THREE.MathUtils.smoothstep(perp, r - sunR, r + sunR);
+    vis *= 1 - cover;
+  };
+  for (const b of bodies) {
+    if (b.id === 'sun') continue;
+    b.mesh.getWorldPosition(_v1);
+    test(_v1, b.radius);
+    for (const m of b.moons) {
+      m.mesh.getWorldPosition(_v1);
+      test(_v1, m.mesh.scale.x);
+    }
+  }
+  return vis;
+}
+
+function updateSunFlare(dt) {
+  _sunNdc.set(0, 0, 0).project(camera);
+  let target = 0;
+  if (_sunNdc.z > -1 && _sunNdc.z < 1) {
+    // Fade out as the Sun leaves the frame instead of popping.
+    const edge = Math.max(Math.abs(_sunNdc.x), Math.abs(_sunNdc.y));
+    const onScreen = 1 - THREE.MathUtils.smoothstep(edge, 0.9, 1.25);
+    // A Sun filling the frame should glare, not throw neat ghosts.
+    const angular = SUN_RADIUS / Math.max(camera.position.length(), 1e-3);
+    const sizeFade = 1 - THREE.MathUtils.smoothstep(angular, 0.12, 0.45);
+    target = onScreen * sizeFade * (onScreen > 0 ? sunVisibility() : 0);
+  }
+  // Ease toward the target so occlusion fades like a real eclipse edge.
+  flareLevel += (target - flareLevel) * (1 - Math.exp(-dt * 12));
+  const u = cinematicPass.uniforms;
+  u.uFlare.value = flareLevel;
+  u.uSunUv.value.set(_sunNdc.x * 0.5 + 0.5, _sunNdc.y * 0.5 + 0.5);
+  u.uTime.value = clock.elapsedTime;
+}
 
 /* ========================================================================== */
 /*  RESIZE                                                                    */
@@ -2297,6 +2775,8 @@ function onResize() {
   composer.setSize(w, h);
   composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   bloomPass.setSize(w, h);
+  cinematicPass.uniforms.uAspect.value = w / h;
+  cinematicPass.uniforms.uResolution.value.set(w, h);
   starfield.material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
 }
 window.addEventListener('resize', onResize);
@@ -2357,6 +2837,37 @@ function updateLabels() {
   }
 }
 
+/**
+ * Feed each body's shader the world-space facts it shades against: where its
+ * centre is, how big it is right now (True Scale changes this), and which
+ * way its ring plane faces for the ring-shadow test.
+ */
+const _q = new THREE.Quaternion();
+function updateBodyUniforms() {
+  for (const b of bodies) {
+    if (b.id === 'sun') continue;
+    b.mesh.getWorldPosition(_v2);
+    const mu = b.mesh.material.uniforms;
+    if (mu.uCenter) {
+      mu.uCenter.value.copy(_v2);
+      mu.uRadius.value = b.radius;
+    }
+    if (b.ring) {
+      const ru = b.ring.material.uniforms;
+      ru.uCenter.value.copy(_v2);
+      ru.uRadius.value = b.radius;
+      if (mu.uRingNormal) {
+        mu.uRingNormal.value.set(0, 1, 0).applyQuaternion(b.tiltGroup.getWorldQuaternion(_q));
+      }
+    }
+    for (const m of b.moons) {
+      const u = m.mesh.material.uniforms;
+      m.mesh.getWorldPosition(u.uCenter.value);
+      u.uRadius.value = m.mesh.scale.x;
+    }
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
 
@@ -2412,7 +2923,7 @@ function animate() {
   starfield.material.uniforms.uTime.value = clock.elapsedTime;
   starfield.rotation.y += dt * 0.0035;
 
-  // Skybox trick: keep the star shell and nebula centred on the camera every
+  // Skybox trick: keep the star shell and Milky Way centred on the camera every
   // frame instead of at the world origin. Real stars are so much farther away
   // than anything else in the scene that camera movement inside the solar
   // system produces no visible parallax — recentring each frame reproduces
@@ -2421,14 +2932,21 @@ function animate() {
   // orbit being ~350x larger in that mode has no bearing on where the stars
   // need to sit.
   starfield.position.copy(camera.position);
-  nebula.position.copy(camera.position);
+  milkyWay.sky.position.copy(camera.position);
 
   // --- Camera + controls ---
   CameraDirector.update(dt);
   controls.update();
 
+  updateBodyUniforms();
+  updateSunFlare(dt);
+
   updateLabels();
-  if (state.bloom) composer.render();
+  // The composer runs if either effect is wanted; with both off the scene
+  // goes straight to the canvas for weak GPUs.
+  bloomPass.enabled = state.bloom;
+  cinematicPass.enabled = state.cinematic;
+  if (state.bloom || state.cinematic) composer.render();
   else renderer.render(scene, camera);
 
   // --- FPS readout (sampled ~2x/sec) ---
@@ -2479,6 +2997,7 @@ function saveSettings() {
     clouds: ui.toggleClouds.checked,
     stars: ui.toggleStars.checked,
     bloom: ui.toggleBloom.checked,
+    cinematic: ui.toggleCinematic.checked,
     realScale: ui.toggleRealScale.checked,
   };
   try {
@@ -2520,6 +3039,7 @@ if (typeof saved.labels === 'boolean') applyToggle(ui.toggleLabels, saved.labels
 if (typeof saved.clouds === 'boolean') applyToggle(ui.toggleClouds, saved.clouds);
 if (typeof saved.stars === 'boolean') applyToggle(ui.toggleStars, saved.stars);
 if (typeof saved.bloom === 'boolean') applyToggle(ui.toggleBloom, saved.bloom);
+if (typeof saved.cinematic === 'boolean') applyToggle(ui.toggleCinematic, saved.cinematic);
 // Applied before the target restore below: applyScaleMode repositions every
 // body, so the saved camera target has to jump to its final (real or design)
 // position on the first try rather than landing, then snapping again.
@@ -2537,6 +3057,7 @@ if (saved.target && saved.target !== 'free') jumpToTarget(saved.target);
 if (params.has('speed')) applySpeedSlider(parseFloat(params.get('speed')) || 0);
 if (params.has('clouds')) applyToggle(ui.toggleClouds, params.get('clouds') !== '0');
 if (params.has('bloom')) applyToggle(ui.toggleBloom, params.get('bloom') !== '0');
+if (params.has('cinematic')) applyToggle(ui.toggleCinematic, params.get('cinematic') !== '0');
 // Same ordering reason as the saved-settings restore above: scale before target.
 if (params.has('realScale')) applyToggle(ui.toggleRealScale, params.get('realScale') !== '0');
 if (params.has('paused')) {
@@ -2554,7 +3075,7 @@ restoring = false;
 saveSettings();
 
 for (const el of [ui.toggleOrbits, ui.toggleLabels, ui.toggleClouds,
-                  ui.toggleStars, ui.toggleBloom, ui.toggleRealScale]) {
+                  ui.toggleStars, ui.toggleBloom, ui.toggleCinematic, ui.toggleRealScale]) {
   el.addEventListener('change', saveSettings);
 }
 ui.playPause.addEventListener('click', saveSettings);
