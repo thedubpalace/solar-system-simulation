@@ -2210,14 +2210,27 @@ const CameraDirector = {
     const k = 1 - Math.exp(-CONFIG.transitionSpeed * dt);
 
     if (this.mode === 'transition' && this.target) {
+      // Ride along with the target first, then ease in relative to it.
+      // Lerping straight at a moving point leaves the camera trailing it by
+      // speed / transitionSpeed — harmless at design scale, but in True Scale
+      // a planet covers hundreds of units per second, the camera never got
+      // within the hand-over threshold, and the fly-in kept overriding every
+      // drag the user made.
       const p = this.worldPos(this.target);
+      const delta = this._tmp.copy(p).sub(this.prevTargetPos);
+      camera.position.add(delta);
+      controls.target.add(delta);
+      this.prevTargetPos.copy(p);
+
       this.desiredPos.copy(p).add(this.followOffset);
       camera.position.lerp(this.desiredPos, k);
       controls.target.lerp(p, k);
-      this.prevTargetPos.copy(p);
 
-      // Close enough? hand over to follow mode so the user regains full orbit control.
-      if (camera.position.distanceTo(this.desiredPos) < this.target.radius * 0.35 + 0.4) {
+      // Close enough? hand over to follow mode so the user regains full orbit
+      // control. Threshold is relative to the framing distance, so a tiny
+      // True Scale planet does not hand over while still far out.
+      const arrive = Math.min(this.target.radius * 0.35 + 0.4, this.followOffset.length() * 0.08);
+      if (camera.position.distanceTo(this.desiredPos) < arrive) {
         this.mode = 'follow';
         this.followOffset.copy(camera.position).sub(p);
       }
@@ -2280,6 +2293,9 @@ function applyScaleMode(real) {
   // clipped or unreachable. (Left generous in visual mode too: unchanged
   // from the values already tuned before this feature existed.)
   camera.far = real ? maxRealOrbit * 15 : 5000;
+  // Real-scale Mercury has radius ~0.05 and the zoom floor is 1.5 radii, so a
+  // 0.1 near plane would slice the planet open as you zoom in.
+  camera.near = real ? 0.01 : 0.1;
   camera.updateProjectionMatrix();
   controls.maxDistance = real ? maxRealOrbit * 10 : 1400;
 
